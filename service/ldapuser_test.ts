@@ -100,9 +100,25 @@ Deno.test("Server-Antwort wird nicht als Ausfall gemeldet (#162)", async () => {
 
 Deno.test("Transportfehler bleibt „nicht erreichbar“ (#162)", () => {
     const message = searchFailureMessage(
-        new LdapTransportError("read ECONNRESET"),
+        new LdapTransportError("read ECONNRESET", { code: "ECONNRESET" }),
     );
 
     assertEquals(message.includes("nicht erreichbar"), true);
+    assertEquals(message.includes("melde dich"), true);
+});
+
+Deno.test("fehlende Route meldet das Netz, nicht das Verzeichnis (#176)", () => {
+    // So kam es am 2026-11-17 an: das graue Kabel hatte keinen Lease, dem
+    // Dell fehlte die Default-Route ins Schulnetz.
+    const message = searchFailureMessage(
+        new LdapTransportError("connect ENETUNREACH 193.170.108.8:636", {
+            code: "ENETUNREACH",
+        }),
+    );
+
+    assertEquals(message.includes("nicht erreichbar"), false);
+    assertEquals(message.includes("am Server gescheitert"), false);
+    assertEquals(message.includes("keine Verbindung zum Schulnetz"), true);
+    // Sprachregel: geduzt, nie gesiezt.
     assertEquals(message.includes("melde dich"), true);
 });

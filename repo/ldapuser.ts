@@ -36,11 +36,39 @@ export class LdapServerResponseError extends Error {
 
 export class LdapTransportError extends Error {
     readonly kind = "transport" as const;
+    /**
+     * Socket-Code des Laufzeitsystems (`ENETUNREACH`, `ECONNRESET`, …),
+     * `undefined`, wenn der Fehler keinen trägt (#176). Damit lässt sich
+     * „kein Weg zum Verzeichnis" von einem abgerissenen Socket trennen.
+     */
+    readonly code?: string;
 
-    constructor(message: string, options?: ErrorOptions) {
+    constructor(message: string, options?: ErrorOptions & { code?: string }) {
         super(message, options);
         this.name = "LdapTransportError";
+        this.code = options?.code;
     }
+}
+
+/**
+ * Socket-Codes, die „es gibt keinen Weg zum Verzeichnis" bedeuten (#176):
+ * keine Route, kein Host, kein DNS. `ECONNREFUSED` und `ECONNRESET` gehören
+ * bewusst nicht dazu — dort ist der Server erreichbar bzw. war es eben noch.
+ */
+const MISSING_ROUTE_CODES = new Set([
+    "ENETUNREACH",
+    "EHOSTUNREACH",
+    "ENETDOWN",
+    "EHOSTDOWN",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+]);
+
+/** Ob ein Fehler „kein Weg zum Verzeichnis" ist (#176). */
+export function isMissingRouteError(error: unknown): boolean {
+    const failure = toLdapSearchError(error);
+    return failure.kind === "transport" && failure.code !== undefined &&
+        MISSING_ROUTE_CODES.has(failure.code);
 }
 
 /**
@@ -62,6 +90,12 @@ export function ldapResultCode(error: unknown): number | null {
     return typeof code === "number" ? code : null;
 }
 
+/** Socket-Code (`ENETUNREACH`, `ECONNRESET`, …) eines Transportfehlers. */
+export function socketCode(error: unknown): string | undefined {
+    const code = (error as { code?: unknown } | null)?.code;
+    return typeof code === "string" ? code : undefined;
+}
+
 /** Fehler der LDAP-Suche typisieren; bereits typisierte bleiben unverändert. */
 export function toLdapSearchError(error: unknown): LdapSearchError {
     if (
@@ -76,7 +110,10 @@ export function toLdapSearchError(error: unknown): LdapSearchError {
     if (code !== null) {
         return new LdapServerResponseError(code, message, { cause: error });
     }
-    return new LdapTransportError(message, { cause: error });
+    return new LdapTransportError(message, {
+        cause: error,
+        code: socketCode(error),
+    });
 }
 
 /**
@@ -101,7 +138,9 @@ export async function retryOnceOnTransportError<T>(
         }
 
         console.error(
-            `LDAP-Transportfehler (${failure.message}), genau ein Neuversuch ...`,
+            isMissingRouteError(failure)
+                ? `LDAP: kein Weg zum Verzeichnis (${failure.code}) — Uplink/Route prüfen, genau ein Neuversuch ...`
+                : `LDAP-Transportfehler (${failure.message}), genau ein Neuversuch ...`,
         );
         try {
             await reconnect();

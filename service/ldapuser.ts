@@ -60,17 +60,23 @@ export async function searchLoginCandidates(
 }
 
 /**
- * Ehrliche Meldung für eine gescheiterte Namenssuche (#162).
+ * Ehrliche Meldung für eine gescheiterte Namenssuche (#162, #176).
  *
  * Eine Server-Antwort (Result-Code) ist kein Ausfall der Verbindung und
  * darf nicht als „nicht erreichbar" erzählt werden; nur ein
- * Transportfehler ist wirklich ein Erreichbarkeitsproblem.
+ * Transportfehler ist wirklich ein Erreichbarkeitsproblem. Und innerhalb
+ * der Transportfehler ist „kein Weg zum Verzeichnis" (fehlende Route/DNS)
+ * etwas anderes als ein abgerissener Socket: dann fehlt dem Server das
+ * Netz, nicht dem Verzeichnis die Antwort.
  */
 export function searchFailureMessage(error: unknown): string {
     const failure = repo.ldap.toLdapSearchError(error);
     if (failure.kind === "server") {
         const code = `0x${failure.code.toString(16)}`;
         return `Die Namenssuche ist am Server gescheitert (LDAP-Code ${code}). Bitte melde dich bei deiner Lehrperson.`;
+    }
+    if (repo.ldap.isMissingRouteError(failure)) {
+        return "Die Namenssuche erreicht das Verzeichnis nicht: Der Server hat gerade keine Verbindung zum Schulnetz. Bitte melde dich bei deiner Lehrperson.";
     }
     return "Die Namenssuche ist gerade nicht erreichbar. Bitte melde dich bei deiner Lehrperson.";
 }

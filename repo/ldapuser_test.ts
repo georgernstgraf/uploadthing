@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from "@std/assert";
 import { InvalidCredentialsError, NoSuchObjectError } from "ldapts";
 import {
+    isMissingRouteError,
     LdapServerResponseError,
     LdapTransportError,
     ldapResultCode,
@@ -56,6 +57,40 @@ Deno.test("Fehler werden in Server-Antwort und Transportfehler getrennt (#162)",
     // Bereits typisierte Fehler bleiben unverändert.
     assertEquals(toLdapSearchError(server), server);
     assertEquals(toLdapSearchError(transport), transport);
+});
+
+Deno.test("fehlende Route trägt ihren Socket-Code (#176)", () => {
+    const failure = toLdapSearchError(
+        Object.assign(new Error("connect ENETUNREACH 193.170.108.8:636"), {
+            code: "ENETUNREACH",
+        }),
+    );
+
+    assertEquals(failure.kind, "transport");
+    assertEquals((failure as LdapTransportError).code, "ENETUNREACH");
+    assertEquals(isMissingRouteError(failure), true);
+
+    // Kein Weg zum Verzeichnis: Route, Host, DNS.
+    for (const code of ["EHOSTUNREACH", "ENOTFOUND", "EAI_AGAIN"]) {
+        assertEquals(
+            isMissingRouteError(Object.assign(new Error(code), { code })),
+            true,
+            code,
+        );
+    }
+
+    // Server erreichbar bzw. Verbindung weggefallen — kein Netzproblem.
+    assertEquals(isMissingRouteError(resetError()), false);
+    assertEquals(
+        isMissingRouteError(
+            Object.assign(new Error("connect ECONNREFUSED"), {
+                code: "ECONNREFUSED",
+            }),
+        ),
+        false,
+    );
+    assertEquals(isMissingRouteError(noObjectError()), false);
+    assertEquals(isMissingRouteError(new Error("Connection timeout")), false);
 });
 
 Deno.test("Server-Antwort löst keinen Reconnect aus (#162)", async () => {
