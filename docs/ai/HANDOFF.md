@@ -1,4 +1,7 @@
-Last updated: 2026-11-01 (#167 Codebase-Audit gefiled: Epic #167 mit den
+Last updated: 2026-11-17 (#176 deployt: „kein Weg zum Verzeichnis" heißt
+jetzt so — im UI und im Journal. Vorgeschichte: die Namenssuche war morgens
+7 Minuten lang „nicht erreichbar", weil das graue Kabel keinen Lease hatte).
+2026-11-01: (#167 Codebase-Audit gefiled: Epic #167 mit den
 Sub-Issues #168–#175; der Fehlzustand aus dem Vortag ist behoben;
 #166 live teilweise belegt, Sichtprüfung am Gerät bleibt offen).
 
@@ -259,6 +262,23 @@ Klick, Badge ohne Reload, offenes Detail friert ein).
   `OPERATIONS.md` notiert.
 
 ## Was in dieser Session passiert ist
+
+- **#176: „kein Weg zum Verzeichnis" wird als solches gemeldet.** Auslöser
+  war ein echter Betriebsbefund: die Namenssuche scheiterte am 2026-11-17
+  von 09:04 bis 09:12 mit `connect ENETUNREACH 193.170.108.8:636`, weil
+  NetworkManager beide Kabel getrennt und das graue erst um 09:12:09 einen
+  DHCP-Lease hatte — der LDAP-Server lief durchgehend. `LdapTransportError`
+  trägt seitdem den Socket-Code (`code`), `socketCode()` liest ihn,
+  `isMissingRouteError()` trennt `ENETUNREACH`/`EHOSTUNREACH`/`ENETDOWN`/
+  `EHOSTDOWN`/`ENOTFOUND`/`EAI_AGAIN` von `ECONNREFUSED`/`ECONNRESET`,
+  `retryOnceOnTransportError()` schreibt `LDAP: kein Weg zum Verzeichnis
+  (ENETUNREACH) — Uplink/Route prüfen` ins Journal und
+  `searchFailureMessage()` sagt „Der Server hat gerade keine Verbindung
+  zum Schulnetz" statt „nicht erreichbar". Commit `b6c09f9`; Abnahme:
+  `check`/`lint` grün, **474 Deno-Tests**. Deployt 09:52:13 (Neustart
+  setzte `examstate` auf `stopped`, die Sperre war ohnehin aus);
+  `GET /ldap?q=Ernst` → 200 mit Treffer, Journal ohne LDAP-Fehler.
+  Prüfsequenz für den nächsten Fall steht in `PITFALLS.md`.
 
 - **#164: Forensikkarte ohne Heuristik, WLAN-Sperre im Examen,
   Unterlagen-Push, „Seit Exam-Start".** `middleware/session.ts` publiziert

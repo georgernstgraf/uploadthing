@@ -502,6 +502,31 @@
   Adresskonflikt. Seit 2026-10-30 trägt er die MAC des USB-Adapters
   (`7c:c2:c6:15:cb:a8`).
 
+## Namenssuche „nicht erreichbar" ist meistens der Uplink (#176)
+
+- Am 2026-11-17 scheiterte die Namenssuche von 09:04 bis 09:12 mit
+  `connect ENETUNREACH 193.170.108.8:636`; der LDAP-Server lief die ganze
+  Zeit. NetworkManager hatte um **09:04:43** beide USB-Netze per
+  `user-requested` getrennt, das Prüfungsnetz (`enx7cc2c615cba8`,
+  `192.168.21.2`) kam 09:05:38 zurück, das graue Kabel
+  (`enx6c6e07176658`, Default-Route ins Schulnetz) erst **09:12:09** mit
+  DHCP-Lease. Ohne Default-Route gibt es keinen Weg zu
+  `193.170.108.8`.
+- Prüfsequenz, bevor irgendwo LDAP gesucht wird:
+  1. `ip route get 193.170.108.8` — muss über das graue Kabel gehen
+     (`via 10.11.8.1`), nicht „Network is unreachable" melden.
+  2. `nmcli -t -f NAME,DEVICE,STATE con show --active` — sind **beide**
+     Kabel aktiv? Das gelbe Interface allein genügt nicht.
+  3. `ping -c2 193.170.108.8`, dann `journalctl --user -u uploadthing`.
+- `ENETUNREACH` ist kein Ausfall des Verzeichnisses. Seit #176 meldet die
+  App „Der Server hat gerade keine Verbindung zum Schulnetz" und das
+  Journal schreibt `LDAP: kein Weg zum Verzeichnis (ENETUNREACH)`.
+  `ECONNRESET`/`ECONNREFUSED` bleiben bei „nicht erreichbar".
+- Der Dell hat nur `192.168.21.1` als DNS (Sense); ohne die Sense ist auch
+  die Namensauflösung weg. Ein Neustart des Dienstes ist bei diesem
+  Befund **nicht** nötig — sobald die Route steht, verbindet der nächste
+  Suchversuch.
+
 ## `.section-heading` ist nur in einem Theme gestylt
 
 - Die Templates benutzen `class="section-heading text-uppercase"` als
