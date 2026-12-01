@@ -33,5 +33,6 @@ f.css
 /appliance/backups/*
 !/appliance/backups/*.gpg
 !/appliance/backups/MANIFEST
+/appliance/Mikrotik/backups/*
 .env.local
 SCRATCH.md

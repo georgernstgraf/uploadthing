@@ -183,6 +183,12 @@ Das System läuft so, wie es das Epic beschrieben hat:
 - **IP-/MAC-Präsenz** per Tik-REST im App-Prozess (`service/tik.ts`);
   MikroTik-Konto `uploadthing`, strikt auf `192.168.21.2/32`, nur
   `monitoring-rest`.
+- **Tik-Firmware (#180, 2026-12-01):** RouterOS/wireless/RouterBOOT
+  gepinnt auf **7.23.8 (long-term)** — 7.24.5+ bricht das AR9300-Radio
+  (flaky bis gar nicht startend). Disk-Logging (`system,error/critical`
+  + `wireless,info` -> Flash) aktiv; Pre-Upgrade-Backup in
+  `appliance/Mikrotik/backups/`. Versionssprung-Regeln und
+  Downgrade-Prozedur: `appliance/Mikrotik/commands.md`.
 - **Tests**: 452 Deno-Tests plus 22 Playwright-E2E-Tests in
   `deno task e2e` (Chromium, eigene Wegwerf-DB auf Port 8099).
 

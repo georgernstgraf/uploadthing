@@ -419,6 +419,18 @@
 
 ## MikroTik-Polling (seit #145)
 
+- **Firmware-Lock RB951Ui-2HnD:** RouterOS/wireless/RouterBOOT stehen auf
+  **7.23.8 (long-term)** und dürfen auf diesem Board nicht höher
+  (#180). 7.24.5 macht das AR9300-Radio flaky (Radio startet nach
+  Reboot manchmal nicht — das war die „Clients fliegen raus"-Instabilität
+  seit Ende Oktober), 7.24.6/7.24.7/7.25.2 starten das Radio gar nicht.
+  Prozedur und Matrix: `appliance/Mikrotik/commands.md`.
+- **Downgrade-Falle:** ältere npks werden bei einem *normalen* Reboot
+  verworfen, nicht installiert. Der Downgrade braucht die npks auf der
+  Box **und** den Befehl `/system package downgrade` im selben Zug.
+- **SSH-Hostkey-Wechsel** nach Versionssprüngen ist RouterOS-Verhalten
+  ("insecure RSA public exponent"), kein MITM — Fingerprint gegen die
+  `ssh,critical`-Logzeile prüfen, dann `ssh-keygen -R`.
 - Die IP-/MAC-Erfassung läuft im App-Prozess (`service/tik.ts`), nicht
   mehr über einen HTTP-Endpunkt. `POST /activeips`, `ACTIVEIPS_ALLOWED_IPS`
   und der OPNsense-Cronjob sind Geschichte — wer sie wieder einführt,
