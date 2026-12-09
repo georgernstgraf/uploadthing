@@ -16,8 +16,10 @@ export const LDAP_REQUEST_TIMEOUT_MS = 5000;
  * Fehler der LDAP-Suche, nach außen typisiert (#162).
  *
  * `LdapServerResponseError` ist eine Antwort des Verzeichnisses
- * (Result-Code, etwa `NO_OBJECT`/0x20): kein Netzausfall, also kein
- * Reconnect und keine Meldung „nicht erreichbar".
+ * (Result-Code, etwa `NO_OBJECT`/0x20): kein Netzausfall, also keine
+ * Meldung „nicht erreichbar". Einzige Ausnahme ist `NO_OBJECT` auf der
+ * festen Suchbasis (#177): nie eine legitime Antwort, sondern das
+ * Symptom einer vom AD abgeräumten Idle-Session — genau ein Reconnect.
  * `LdapTransportError` ist ein Socket-/Verbindungsfehler.
  */
 export type LdapSearchError = LdapServerResponseError | LdapTransportError;
@@ -49,6 +51,9 @@ export class LdapTransportError extends Error {
         this.code = options?.code;
     }
 }
+
+/** Result-Code, mit dem das AD eine abgeräumte Idle-Session meldet (#177). */
+export const LDAP_NO_OBJECT = 32;
 
 /**
  * Socket-Codes, die „es gibt keinen Weg zum Verzeichnis" bedeuten (#176):
@@ -117,15 +122,22 @@ export function toLdapSearchError(error: unknown): LdapSearchError {
 }
 
 /**
- * Führt `attempt` aus und erlaubt bei einem **Transportfehler** genau
- * einen Neuversuch (#162); `reconnect` baut dafür den Client neu auf und
- * muss selbst begrenzt sein.
+ * Führt `attempt` aus und erlaubt bei einem **Transportfehler** oder bei
+ * `NO_OBJECT` genau einen Neuversuch (#162, #177); `reconnect` baut dafür
+ * den Client neu auf und muss selbst begrenzt sein.
  *
- * Eine Server-Antwort wird sofort weitergereicht: sie ist keine Störung
- * der Verbindung, ein Reconnect würde nur die nächste Anfrage grundlos
- * verlangsamen und den Fehler verschleiern.
+ * `NO_OBJECT` (0x20) auf der festen Suchbasis ist nie eine legitime Antwort
+ * des Verzeichnisses (#177): eine lange idle stehende Session, die das AD
+ * längst abgeräumt hat (`MaxConnIdleTime`, Default 15 min), antwortet mit
+ * scheinbar seriösen Verzeichnisfehlern. Der Reconnect macht die Suche
+ * damit selbstheilend statt den Prozess neuzustarten. Tritt `NO_OBJECT`
+ * im Retry erneut auf, fliegt der Fehler unverändert weiter — dann ist es
+ * ein echtes Verzeichnis-Problem und soll sichtbar bleiben.
+ *
+ * Andere Server-Antworten (Result-Code) werden sofort weitergereicht: sie
+ * sind keine Störung der Verbindung.
  */
-export async function retryOnceOnTransportError<T>(
+export async function retryOnceOnLdapError<T>(
     attempt: () => Promise<T>,
     reconnect: () => Promise<void>,
 ): Promise<T> {
@@ -133,12 +145,16 @@ export async function retryOnceOnTransportError<T>(
         return await attempt();
     } catch (error) {
         const failure = toLdapSearchError(error);
-        if (failure.kind === "server") {
+        const deadSession = failure.kind === "server" &&
+            failure.code === LDAP_NO_OBJECT;
+        if (failure.kind === "server" && !deadSession) {
             throw failure;
         }
 
         console.error(
-            isMissingRouteError(failure)
+            deadSession
+                ? "LDAP: NO_OBJECT auf der festen Suchbasis — tote Idle-Session, genau ein Reconnect ..."
+                : isMissingRouteError(failure)
                 ? `LDAP: kein Weg zum Verzeichnis (${failure.code}) — Uplink/Route prüfen, genau ein Neuversuch ...`
                 : `LDAP-Transportfehler (${failure.message}), genau ein Neuversuch ...`,
         );
@@ -156,24 +172,49 @@ export async function retryOnceOnTransportError<T>(
     }
 }
 
+export const LDAP_IDLE_RECYCLE_MS = 10 * 60_000;
+
 /**
  * Verbindungsverwaltung des Service-Accounts.
  *
  * Es gibt keine Endlosschleife mehr (#162): jeder Aufruf ist **ein**
  * Versuch mit Frist. Läuft bereits ein Aufbau, warten weitere Aufrufer
  * auf denselben Versuch, statt einen zweiten zu starten.
+ *
+ * Idle-Recycle (#177): die Verbindung wird nach `LDAP_IDLE_RECYCLE_MS`
+ * ohne Nutzung verworfen und beim nächsten Sucher neu aufgebaut — vor dem
+ * AD-Abräumen (LDAP `MaxConnIdleTime`, Default 15 min), das sonst eine
+ * Ghost-Session hinterlässt, die mit `NO_OBJECT` antwortet. `now` und
+ * `open` sind Nähte für Tests.
  */
-class ServiceClientFactory {
+export class ServiceClientFactory {
     private client: Client | null;
     private connecting: Promise<Client> | null = null;
+    private lastUsedAt = 0;
 
-    constructor() {
+    constructor(
+        private readonly now: () => number = Date.now,
+        private readonly open: (timeoutMs: number) => Promise<Client> =
+            getServiceClient,
+    ) {
         this.client = null;
     }
 
     /** Der verbundene Client, `null` solange keiner bereitsteht. */
     tryGetClient(): Client | null {
+        if (this.client) {
+            this.lastUsedAt = this.now();
+        }
         return this.client;
+    }
+
+    /**
+     * Ob die Verbindung länger als `LDAP_IDLE_RECYCLE_MS` ungenutzt stand
+     * und damit beim nächsten Zugriff zu ersetzen ist (#177).
+     */
+    isIdleStale(): boolean {
+        return this.client !== null &&
+            this.now() - this.lastUsedAt >= LDAP_IDLE_RECYCLE_MS;
     }
 
     /**
@@ -217,8 +258,9 @@ class ServiceClientFactory {
         }
 
         try {
-            const client = await getServiceClient(timeoutMs);
+            const client = await this.open(timeoutMs);
             this.client = client;
+            this.lastUsedAt = this.now();
             return client;
         } catch (error) {
             throw toLdapSearchError(error);
@@ -228,9 +270,22 @@ class ServiceClientFactory {
 
 export const serviceClientFactory = new ServiceClientFactory();
 
-async function getOrCreateClient(): Promise<Client> {
-    return serviceClientFactory.tryGetClient() ??
-        await serviceClientFactory.connect(LDAP_REQUEST_TIMEOUT_MS);
+/**
+ * Verbundener Client für die Suche; ersetzt die Verbindung vorab, wenn
+ * sie die Idle-Schwelle überschritten hat (#177). Die Factory ist eine
+ * Naht für Tests.
+ */
+export async function getOrCreateClient(
+    factory: ServiceClientFactory = serviceClientFactory,
+): Promise<Client> {
+    if (factory.isIdleStale()) {
+        console.error(
+            "LDAP: Verbindung über 10 min ungenutzt — Recycle, bevor das AD sie abräumt (#177) ...",
+        );
+        await factory.connect(LDAP_REQUEST_TIMEOUT_MS);
+    }
+    return factory.tryGetClient() ??
+        await factory.connect(LDAP_REQUEST_TIMEOUT_MS);
 }
 
 /**
@@ -256,9 +311,10 @@ export function searchUsersByTerm(term: string): Promise<LdapUserType[]> {
 /**
  * Execute an LDAP search with a raw filter string.
  *
- * Server-Antworten (Result-Code) werden unverändert typisiert
- * weitergereicht; nur Transportfehler bekommen genau einen begrenzten
- * Neuversuch (#162).
+ * Fehler werden in `retryOnceOnLdapError` behandelt (#162, #177):
+ * Transportfehler und `NO_OBJECT` (tote Idle-Session) bekommen genau
+ * einen begrenzten Neuversuch, alle übrigen Server-Antworten fliegen
+ * typisiert weiter.
  */
 export async function searchUsers(filter: string): Promise<LdapUserType[]> {
     const attributes = [
@@ -275,7 +331,7 @@ export async function searchUsers(filter: string): Promise<LdapUserType[]> {
         attributes: attributes,
     };
 
-    return await retryOnceOnTransportError(
+    return await retryOnceOnLdapError(
         async () => {
             const client = await getOrCreateClient();
             const results = await client.search(cf.SEARCH_BASE, options);

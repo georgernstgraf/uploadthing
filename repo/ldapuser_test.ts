@@ -1,11 +1,15 @@
 import { assertEquals, assertRejects } from "@std/assert";
-import { InvalidCredentialsError, NoSuchObjectError } from "ldapts";
+import { Client, InvalidCredentialsError, NoSuchObjectError } from "ldapts";
 import {
+    getOrCreateClient,
     isMissingRouteError,
+    LDAP_IDLE_RECYCLE_MS,
+    LDAP_NO_OBJECT,
     LdapServerResponseError,
     LdapTransportError,
     ldapResultCode,
-    retryOnceOnTransportError,
+    retryOnceOnLdapError,
+    ServiceClientFactory,
     toLdapSearchError,
 } from "./ldapuser.ts";
 
@@ -14,6 +18,10 @@ import {
  * erzählt und löste einen Reconnect aus. Diese Tests belegen die
  * Klassifizierung und den begrenzten Retry, ohne echtes LDAP: die
  * ldapts-Fehlerklassen sind echt, der Sucher ist ein Double.
+ *
+ * #177 hat die Bewertung von `NO_OBJECT` geändert: eine abgeräumte
+ * Idle-Session antwortet damit, und genau ein Reconnect macht die Suche
+ * selbstheilend — ohne dass der Prozess neugestartet werden muss.
  */
 
 /** So sieht der Fehler aus, den das AD am 2026-10-31 geliefert hat. */
@@ -93,13 +101,36 @@ Deno.test("fehlende Route trägt ihren Socket-Code (#176)", () => {
     assertEquals(isMissingRouteError(new Error("Connection timeout")), false);
 });
 
-Deno.test("Server-Antwort löst keinen Reconnect aus (#162)", async () => {
+Deno.test("NO_OBJECT bekommt genau einen Reconnect und Retry (#177)", async () => {
+    let attempts = 0;
+    let reconnects = 0;
+
+    const result = await retryOnceOnLdapError(
+        () => {
+            attempts++;
+            if (attempts === 1) {
+                return Promise.reject(noObjectError());
+            }
+            return Promise.resolve(["treffer"]);
+        },
+        () => {
+            reconnects++;
+            return Promise.resolve();
+        },
+    );
+
+    assertEquals(attempts, 2, "erster Versuch plus genau ein Retry");
+    assertEquals(reconnects, 1, "genau ein Reconnect bei NO_OBJECT");
+    assertEquals(result, ["treffer"]);
+});
+
+Deno.test("NO_OBJECT auch nach Reconnect wirft typisiert und ersetzt den Client trotzdem (#177)", async () => {
     let attempts = 0;
     let reconnects = 0;
 
     const failure = await assertRejects(
         () =>
-            retryOnceOnTransportError(
+            retryOnceOnLdapError(
                 () => {
                     attempts++;
                     return Promise.reject(noObjectError());
@@ -112,16 +143,40 @@ Deno.test("Server-Antwort löst keinen Reconnect aus (#162)", async () => {
         LdapServerResponseError,
     );
 
+    assertEquals(attempts, 2, "kein Retry-Karussell");
+    assertEquals(reconnects, 1, "der Client wurde trotzdem ersetzt");
+    assertEquals(failure.code, LDAP_NO_OBJECT);
+});
+
+Deno.test("andere Server-Antworten lösen keinen Reconnect aus (#162, #177)", async () => {
+    let attempts = 0;
+    let reconnects = 0;
+
+    const failure = await assertRejects(
+        () =>
+            retryOnceOnLdapError(
+                () => {
+                    attempts++;
+                    return Promise.reject(new InvalidCredentialsError());
+                },
+                () => {
+                    reconnects++;
+                    return Promise.resolve();
+                },
+            ),
+        LdapServerResponseError,
+    );
+
     assertEquals(attempts, 1, "kein zweiter Suchversuch");
     assertEquals(reconnects, 0, "kein Reconnect bei einer Server-Antwort");
-    assertEquals(failure.code, 32);
+    assertEquals(failure.code, 49);
 });
 
 Deno.test("Transportfehler bekommen genau einen Neuversuch (#162)", async () => {
     let attempts = 0;
     let reconnects = 0;
 
-    const result = await retryOnceOnTransportError(
+    const result = await retryOnceOnLdapError(
         () => {
             attempts++;
             if (attempts === 1) {
@@ -146,7 +201,7 @@ Deno.test("zwei Transportfehler enden als typisierter Fehler (#162)", async () =
 
     const failure = await assertRejects(
         () =>
-            retryOnceOnTransportError(
+            retryOnceOnLdapError(
                 () => {
                     attempts++;
                     return Promise.reject(resetError());
@@ -168,7 +223,7 @@ Deno.test("zwei Transportfehler enden als typisierter Fehler (#162)", async () =
 Deno.test("gescheiterter Reconnect wird als Transportfehler gemeldet (#162)", async () => {
     const failure = await assertRejects(
         () =>
-            retryOnceOnTransportError(
+            retryOnceOnLdapError(
                 () => Promise.reject(resetError()),
                 () => Promise.reject(new Error("Connection timeout")),
             ),
@@ -176,4 +231,78 @@ Deno.test("gescheiterter Reconnect wird als Transportfehler gemeldet (#162)", as
     );
 
     assertEquals(failure.kind, "transport");
+});
+
+/** Client-Double: nur `unbind()` wird im Recycle-Pfad berührt. */
+function fakeClient(label: string): Client {
+    return {
+        unbind: () => Promise.resolve(),
+        // nur für die Test-Assertions
+        label,
+    } as unknown as Client;
+}
+
+Deno.test("Idle-Recycle ersetzt den Client nach Überschreiten der Schwelle (#177)", async () => {
+    let now = 0;
+    let opens = 0;
+    const unbinds: string[] = [];
+    const factory = new ServiceClientFactory(
+        () => now,
+        (timeoutMs) => {
+            assertEquals(timeoutMs, 5000, "Reconnect mit der 5-s-Frist (#162)");
+            opens++;
+            const label = `client-${opens}`;
+            const client = {
+                unbind: () => {
+                    unbinds.push(label);
+                    return Promise.resolve();
+                },
+            } as unknown as Client;
+            return Promise.resolve(client);
+        },
+    );
+
+    // Frische Verbindung, erste Nutzung setzt den Idle-Zähler.
+    const first = await getOrCreateClient(factory);
+    assertEquals(first, factory.tryGetClient());
+    assertEquals(opens, 1);
+    assertEquals(factory.isIdleStale(), false);
+
+    // Wenig Nutzung, noch unter der Schwelle: derselbe Client bleibt.
+    now = LDAP_IDLE_RECYCLE_MS - 1;
+    assertEquals(await getOrCreateClient(factory), first);
+    assertEquals(opens, 1, "kein Recycle unter der Schwelle");
+
+    // Jenseits der Schwelle, gemessen an der letzten Nutzung: der Client
+    // wird ersetzt, der alte freigegeben.
+    now = 2 * LDAP_IDLE_RECYCLE_MS - 1;
+    assertEquals(factory.isIdleStale(), true);
+    const second = await getOrCreateClient(factory);
+    assertEquals(second !== first, true, "neuer Client nach dem Recycle");
+    assertEquals(opens, 2);
+    assertEquals(unbinds, ["client-1"], "alter Client wird freigegeben");
+
+    // Der neue Client ist frisch: keine erneute Ersetzung.
+    assertEquals(factory.isIdleStale(), false);
+    assertEquals(await getOrCreateClient(factory), second);
+    assertEquals(opens, 2);
+});
+
+Deno.test("ohne verbundenen Client greift der Idle-Recycle nicht (#177)", async () => {
+    let now = 0;
+    let opens = 0;
+    const factory = new ServiceClientFactory(
+        () => now,
+        () => {
+            opens++;
+            return Promise.resolve(fakeClient(`client-${opens}`));
+        },
+    );
+
+    assertEquals(factory.isIdleStale(), false, "kein Client, nichts stale");
+    now = LDAP_IDLE_RECYCLE_MS * 10;
+    assertEquals(factory.isIdleStale(), false);
+    const client = await getOrCreateClient(factory);
+    assertEquals(opens, 1, "genau ein Aufbau");
+    assertEquals(client, factory.tryGetClient());
 });
