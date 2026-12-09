@@ -2,12 +2,18 @@
 
 ## Test Environment In Dev Checkout
 
+- **Der Testlauf braucht auf dem Dell `UPLOADTHING_TEST_ENV` (Stand
+  2026-12-09):** die `.env` im Arbeitsbaum trägt seit #168 nur noch
+  Platzhalter (`ABGABEN_DIR=/pfad/zu/abgaben`); `deno task test` bootet
+  den Testserver dann mit `PermissionDenied: mkdir '/pfad/zu/abgaben'`
+  und ~50 Endpoint-Tests scheitern in 0–1 ms — kein Codefehler. Abhilfe:
+  `UPLOADTHING_TEST_ENV=$HOME/.config/uploadthing/test.env deno task test`
+  (dann 478 Tests grün). Die `.env` im Arbeitsbaum ist bewusst unbenutzbar
+  (#168), nicht kaputt.
 - `scripts/test-with-server.sh` sourced lange nur `.env`, während die
   Pflichtvariablen `ABGABEN_DIR`/`UNTERLAGEN_DIR`/`COOKIE_SECRET` nur in
   `.env.local` standen: `deno task test` starb beim Start mit
-  `requireEnv()`-Fehlern (11 Module, 60/71 Tests). Seit 2026-10-30 ist die
-  `.env` des dell-Checkouts vollständig, und `examstate` ist migriert —
-  `deno task test` ist dort grün (252 Tests).
+  `requireEnv()`-Fehlern (11 Module, 60/71 Tests).
 - `.env.local` wird von Deno nicht geladen; wer neue Pflichtvariablen
   einführt, muss sie in `.env` (und `.env.example`) nachziehen.
 - Läuft `deno task test` mit `no such table: …`, fehlt die Migration im

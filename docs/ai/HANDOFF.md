@@ -1,11 +1,27 @@
-Last updated: 2026-11-17 (#176 deployt: „kein Weg zum Verzeichnis" heißt
-jetzt so — im UI und im Journal. Vorgeschichte: die Namenssuche war morgens
-7 Minuten lang „nicht erreichbar", weil das graue Kabel keinen Lease hatte).
-2026-11-01: (#167 Codebase-Audit gefiled: Epic #167 mit den
-Sub-Issues #168–#175; der Fehlzustand aus dem Vortag ist behoben;
-#166 live teilweise belegt, Sichtprüfung am Gerät bleibt offen).
+Last updated: 2026-12-09 (#177 implementiert, Deploy steht aus — Neustart
+erst nach Examensende).
 
 ## Sofort weiter mit
+
+**#177: Deploy nachholen (2026-12-09, implementiert, nicht deployt).**
+Die Namenssuche starb im laufenden Examen erneut (Connect 14:25:11,
+erste `NO_OBJECT`-Suche 14:57:52 nach 32:41 min idle, 30+ tote Suchen;
+Live-Befund als Kommentar auf #177). Der Fix ist committet (`c7182ec`,
+gepusht): `retryOnceOnLdapError` reconnectet genau einmal bei `NO_OBJECT`,
+`ServiceClientFactory` recyclet idle Verbindungen nach 10 min
+(`LDAP_IDLE_RECYCLE_MS`), bevor das AD sie abräumt. Abnahme: `check`/`lint`
+grün, 478 Deno-Tests (Testlauf braucht `UPLOADTHING_TEST_ENV=
+$HOME/.config/uploadthing/test.env`, siehe `PITFALLS.md`).
+
+Noch offen:
+1. `systemctl --user restart uploadthing` — **erst nach Examensende**,
+   niemals im laufenden Examen (#172). Danach Journal prüfen
+   (`journalctl --user -u uploadthing -n 20`, kein Watchdog-/Listener-
+   Fehler, „Listening on https://192.168.21.2:443/").
+2. Live-Check: `curl -sk "https://192.168.21.2/ldap?q=mai"` →
+   Treffer-Buttons statt 0x20-Fehlerseite.
+3. Abschlusskommentar auf #177 (Deploy-Zeitpunkt, Live-Check), dann
+   Issue schließen (keine offenen Sub-Issues).
 
 **Das Codebase-Audit ist gefiled (2026-11-01).** Epic **#167** trägt acht
 Sub-Issues, formal verlinkt, Label `ready-for-agent`:

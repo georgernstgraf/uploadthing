@@ -1,6 +1,6 @@
 # Project State
 
-Current status as of 2026-11-01.
+Current status as of 2026-12-09.
 
 ## Current Focus
 
@@ -189,8 +189,33 @@ Das System läuft so, wie es das Epic beschrieben hat:
   + `wireless,info` -> Flash) aktiv; Pre-Upgrade-Backup in
   `appliance/Mikrotik/backups/`. Versionssprung-Regeln und
   Downgrade-Prozedur: `appliance/Mikrotik/commands.md`.
-- **Tests**: 452 Deno-Tests plus 22 Playwright-E2E-Tests in
+- **Tests**: 478 Deno-Tests plus 22 Playwright-E2E-Tests in
   `deno task e2e` (Chromium, eigene Wegwerf-DB auf Port 8099).
+
+## Erledigt am 2026-12-09 (LDAP-Session heilt sich selbst, #177)
+
+- **Zweiter Feldbefund im laufenden Examen** (dritter Gesamtanfall):
+  Connect 14:25:11, erste `NO_OBJECT`-Namenssuche 14:57:52 — **32 min 41 s
+  idle**, danach 30+ tote Suchen bis 15:05:33. Live-Befund als Kommentar
+  auf #177. Der Code-Fix war zu dem Zeitpunkt noch nicht im Betrieb
+  (Restart im Examen ist tabu, #172).
+- **`retryOnceOnLdapError`** (umbenannt aus `retryOnceOnTransportError`):
+  `NO_OBJECT` (0x20) auf der festen Suchbasis bekommt jetzt **genau einen**
+  Reconnect + Retry, mit derselben Begrenzung wie der Transportfehler.
+  Begründung: eine vom AD abgeräumte Idle-Session (`MaxConnIdleTime`,
+  Default 15 min) antwortet mit scheinbar seriösen Verzeichnisfehlern;
+  `NO_OBJECT` auf die feste Basis ist nie legitim. Im Retry erneut
+  `NO_OBJECT` → unverändert weiterwerfen. Andere Server-Codes (49, 0x57 …)
+  bleiben ohne Reconnect.
+- **Idle-Recycle in `ServiceClientFactory`** (`LDAP_IDLE_RECYCLE_MS =
+  10 min`): die Verbindung wird vor dem AD-Abräumen vorsorglich ersetzt,
+  wenn sie länger ungenutzt stand; `lastUsedAt` zählt die Nutzung,
+  `getOrCreateClient(factory)` ist die injizierbare Naht, `now`/`open`
+  sind Test-Nähte. Reconnect mit der 5-s-Frist (#162).
+- **Abnahme:** `check`/`lint` grün, **478 Deno-Tests** (mit
+  `UPLOADTHING_TEST_ENV`, siehe `PITFALLS.md`). Commit `c7182ec`.
+  **Deploy steht aus:** Neustart erst nach Examensende, danach
+  `curl -sk "https://192.168.21.2/ldap?q=mai"` gegen Treffer prüfen.
 
 ## Erledigt am 2026-11-01 (Komponenten-Push, Scan-Achse, #163)
 
