@@ -3,6 +3,21 @@ erst nach Examensende).
 
 ## Sofort weiter mit
 
+**Exam-Netz-Hardware weg (2026-12-09, nach Examensende).** Das USB-
+Ethernet-Interface `enx7cc2c615cba8` (MAC `7c:c2:c6:15:cb:a8`) existiert
+nicht mehr; der Dienst läuft deshalb nicht (ExecStartPre scheitert im
+Auto-Restart-Loop — gewollte Absicherung, nicht verändern). Anliegen beim
+Wiederanstecken:
+
+1. **`doku`-Sperre prüfen und lösen!** Um 16:00:02 scheiterte die
+   Exam-Ende-Freigabe (`OPNsense-API nicht erreichbar` — das Interface
+   war schon weg). Die Sperre ist kein Selbstheiler; nach der Rückkehr
+   des Prüfungsnetzes `GET /api/exammode` prüfen und ggf. freigeben
+   (`doku enabled=0`).
+2. Danach erst den Deploy von #177 (siehe unten): Restart, Journal-Check,
+   `curl -sk "https://192.168.21.2/ldap?q=mai"` → Treffer, Abschluss-
+   kommentar, Issue schließen.
+
 **#177: Deploy nachholen (2026-12-09, implementiert, nicht deployt).**
 Die Namenssuche starb im laufenden Examen erneut (Connect 14:25:11,
 erste `NO_OBJECT`-Suche 14:57:52 nach 32:41 min idle, 30+ tote Suchen;
