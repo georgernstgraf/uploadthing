@@ -545,6 +545,39 @@
   Befund **nicht** nötig — sobald die Route steht, verbindet der nächste
   Suchversuch.
 
+## Netplan `match: {}` macht zwei USB-NICs zu einer „Identity“ (#181)
+
+- **Symptom (2026-12-22):** Beide USB-Adapter sind da und haben
+  unterschiedliche MACs, aber „beide haben die gleiche Identity“; eine
+  GUI-Änderung an der einen wirkt auf die andere, und Aktivieren der
+  zweiten trennt die erste (`reason 'new-activation'`). `enx7cc2c615cba8`
+  bleibt ohne `192.168.21.2`, der Prüfungsserver ist nicht erreichbar.
+- **Ursache:** `/etc/netplan/90-NM-9d38958f-….yaml` definierte die
+  Verbindung `sense` (UUID `9d38958f-…`) unter einem veralteten
+  Geräte-Schlüssel `enx9ca2f49a5a3d` mit `match: {}`. Das matcht jeden
+  Ethernet-Port; die NM-Verbindung hatte weder `connection.interface-name`
+  noch `802-3-ethernet.mac-address`. Beide Adapter teilten sich damit ein
+  Profil. (GUI-Änderungen schreiben in diese Netplan-Dateien; NM legt
+  `/run/NetworkManager/system-connections/netplan-*.nmconnection` daraus
+  an.)
+- **Fix:** Pro NIC ein eigenes Profil mit `match.name` / MAC-Bindung:
+  `sense` → `enx7cc2c615cba8` (statisch `192.168.21.2/24`, kein
+  Default-Gateway, DNS `192.168.21.1`, Routing-Domains `~internal`,
+  `~spengergasse.at`) und `uplink` → `enx6c6e07176658` (DHCP,
+  Default-Route, `ipv4.ignore-auto-dns yes`). Das stale Netplan-Schlüssel-
+  Feld (`enx9ca2f49a5a3d`) ist kosmetisch; wirksam ist `match.name`.
+- **Merken:** `nmcli connection modify` ändert ein bestehendes Profil nicht
+  rückwirkend auf einer laufenden Aktivierung; danach
+  `nmcli connection up <profil>` (nicht `device reapply`, das verweigert
+  Änderungen an `connection.interface-name`/`ipv4.method`). `resolvectl
+  dns`/`domain` prüfen: `sense` muss die Routing-Domains tragen, sonst
+  gewinnt das WLAN-/Schulnetz-DNS und `tst.spengergasse.at` löst auf die
+  öffentliche IP (`192.189.51.57`) statt `192.168.21.2` auf.
+- Die Sense ist ein VirtualBox-Gast auf dem Dell und läuft nur bei Bedarf:
+  vor dem Test `VBoxManage list runningvms`; starten mit `VBoxManage
+  startvm sense-zvol-georg --type headless` (bridged an beide USB-NICs,
+  Slots 1/2). `192.168.21.1` beantwortet kein ICMP, aber HTTPS 443.
+
 ## `.section-heading` ist nur in einem Theme gestylt
 
 - Die Templates benutzen `class="section-heading text-uppercase"` als

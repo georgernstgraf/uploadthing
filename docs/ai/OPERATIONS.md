@@ -36,10 +36,22 @@ only in the operator's head; it is now recorded here (see #132).
 - **Autostart ohne Login:** `loginctl enable-linger georg` (Linger=yes),
   damit der User-Manager beim Boot läuft; die Unit hängt an
   `default.target` (User-Scope).
-- **Interface:** gelbe USB-NIC `enx7cc2c615cba8`, statisch
-  **192.168.21.2/24**, kein Gateway (`ipv4.never-default yes`), DNS
-  **nur** `192.168.21.1`. `ExecStartPre` prüft, dass diese Adresse da
+- **Interfaces:** Zwei getrennte, an die jeweilige NIC gebundene
+  NetworkManager-Profile (netplan-Dateien `/etc/netplan/90-NM-*.yaml`,
+  seit #181):
+  - `sense` → gelbe USB-NIC `enx7cc2c615cba8` (`match.name`), statisch
+    **192.168.21.2/24**, kein Gateway (`ipv4.never-default yes`), DNS
+    **192.168.21.1**, Routing-Domains `~internal` und
+    `~spengergasse.at`, IPv6 aus.
+  - `uplink` → graue NIC `enx6c6e07176658` (`match.name`), DHCP,
+    Default-Route + Schulnetz, `ipv4.ignore-auto-dns yes`, IPv6 aus.
+  - Das WLAN-Profil (`wlp2s0`, `SPG_WLAN`) bleibt unabhängig aktiv und
+    liefert die Fallback-Default-Route.
+  `ExecStartPre` prüft, dass `192.168.21.2/24` auf `enx7cc2c615cba8` da
   ist, bevor der Dienst startet.
+  **Nie** ein ungebundenes Profil mit `match: {}` anlegen: es passt auf
+  beide USB-NICs, GUI-Änderungen wirken auf beide, und Aktivieren auf der
+  einen trennt die andere (siehe `PITFALLS.md`, #181).
 - **Daten liegen außerhalb des Repos:** `~/uploadthing-data/`
   mit `uploadthing.db` (WAL), `abgaben/` (105 Dateien), `unterlagen/`
   (1 Datei). `DATABASE_URL` ist deshalb ein **absoluter** `file:`-Pfad —
@@ -182,8 +194,13 @@ restart`).
   Client `.2` zusätzlich bekommen (siehe `PITFALLS.md`).
 - `tst.spengergasse.at → 192.168.21.2` (Dell), `tik.internal → 192.168.21.5`,
   `sense.internal → 192.168.21.1` (und `.0.38` über das graue Interface).
-- Der Dell fragt **ausschließlich** `192.168.21.1` (beide NM-Profile,
-  `ipv4.ignore-auto-dns yes`). Ist die Sense aus, hat der Dell kein DNS.
+- Die verkabelten NM-Profile (`sense`, `uplink`) haben
+  `ipv4.ignore-auto-dns yes`; `sense` trägt `192.168.21.1` plus die
+  Routing-Domains `~internal` und `~spengergasse.at`, damit interne Namen
+  und `tst.spengergasse.at` trotz WLAN-/Schulnetz-DNS zur Sense gehen.
+  Das WLAN-Profil behält sein DHCP-DNS für allgemeine Namen. Ist die
+  Sense aus, sind interne Namen und `tst.spengergasse.at` nicht
+  auflösbar.
 - **Der Migration assistant ist kein Konverter**, sondern Export + Flush:
   `countRules`, `downloadRules` (CSV), `flush` (löscht `filter.rule`).
   Die eigentliche Übernahme passierte beim Upgrade automatisch; sie

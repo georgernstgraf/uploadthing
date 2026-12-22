@@ -1,42 +1,30 @@
-Last updated: 2026-12-09 (#177 implementiert, Deploy steht aus — Neustart
-erst nach Examensende).
+Last updated: 2026-12-22 (#181: USB-NICs wieder getrennt, beide Profile
+aktiv, Sense-VM gestartet, Dienst und LDAP/MikroTik erreichbar).
 
 ## Sofort weiter mit
 
-**Exam-Netz-Hardware weg (2026-12-09, nach Examensende).** Das USB-
-Ethernet-Interface `enx7cc2c615cba8` (MAC `7c:c2:c6:15:cb:a8`) existiert
-nicht mehr; der Dienst läuft deshalb nicht (ExecStartPre scheitert im
-Auto-Restart-Loop — gewollte Absicherung, nicht verändern). Anliegen beim
-Wiederanstecken:
+**Netzwerk wiederhergestellt (2026-12-22, #181).** Die beiden USB-NICs
+hatten sich ein ungebundenes NetworkManager-Profil (`match: {}`) geteilt;
+seit #181 gibt es zwei an `match.name` gebundene Profile: `sense`
+(`enx7cc2c615cba8`, statisch `192.168.21.2/24`, DNS `192.168.21.1`,
+Routing-Domains `~internal`, `~spengergasse.at`) und `uplink`
+(`enx6c6e07176658`, DHCP, Default-Route). WLAN blieb durchgehend aktiv.
+Die Sense-VM läuft wieder headless (`VBoxManage list runningvms`).
+Verifiziert: beide Kabel + WLAN aktiv, `192.168.21.2` auf gelb,
+Default-Route über grau (`10.11.8.1`), `tst.spengergasse.at → 192.168.21.2`,
+`tik.internal → 192.168.21.5`, `curl -sk https://192.168.21.2/ldap?q=mai`
+→ 200, MikroTik-Poll `0 aktive Clients`, Dienst läuft unverändert seit
+09:03:13.
 
-1. **`doku`-Sperre prüfen und lösen!** Um 16:00:02 scheiterte die
-   Exam-Ende-Freigabe (`OPNsense-API nicht erreichbar` — das Interface
-   war schon weg). Die Sperre ist kein Selbstheiler; nach der Rückkehr
-   des Prüfungsnetzes `GET /api/exammode` prüfen und ggf. freigeben
-   (`doku enabled=0`).
-2. Danach erst den Deploy von #177 (siehe unten): Restart, Journal-Check,
-   `curl -sk "https://192.168.21.2/ldap?q=mai"` → Treffer, Abschluss-
-   kommentar, Issue schließen.
-
-**#177: Deploy nachholen (2026-12-09, implementiert, nicht deployt).**
-Die Namenssuche starb im laufenden Examen erneut (Connect 14:25:11,
-erste `NO_OBJECT`-Suche 14:57:52 nach 32:41 min idle, 30+ tote Suchen;
-Live-Befund als Kommentar auf #177). Der Fix ist committet (`c7182ec`,
-gepusht): `retryOnceOnLdapError` reconnectet genau einmal bei `NO_OBJECT`,
-`ServiceClientFactory` recyclet idle Verbindungen nach 10 min
-(`LDAP_IDLE_RECYCLE_MS`), bevor das AD sie abräumt. Abnahme: `check`/`lint`
-grün, 478 Deno-Tests (Testlauf braucht `UPLOADTHING_TEST_ENV=
-$HOME/.config/uploadthing/test.env`, siehe `PITFALLS.md`).
-
-Noch offen:
-1. `systemctl --user restart uploadthing` — **erst nach Examensende**,
-   niemals im laufenden Examen (#172). Danach Journal prüfen
-   (`journalctl --user -u uploadthing -n 20`, kein Watchdog-/Listener-
-   Fehler, „Listening on https://192.168.21.2:443/").
-2. Live-Check: `curl -sk "https://192.168.21.2/ldap?q=mai"` →
-   Treffer-Buttons statt 0x20-Fehlerseite.
-3. Abschlusskommentar auf #177 (Deploy-Zeitpunkt, Live-Check), dann
-   Issue schließen (keine offenen Sub-Issues).
+**#177 deployt und live geprüft (2026-12-22, geschlossen).** Der Fix
+(`c7182ec`: `retryOnceOnLdapError` reconnectet genau einmal bei
+`NO_OBJECT`, `ServiceClientFactory` recycelt idle Verbindungen nach 10 min)
+läuft seit dem Dienststart am 2026-12-22 um 09:03:13 aus dem aktuellen
+`main` (`check`/`lint` grün, 478 Deno-Tests). Journal: „Löse
+Exam-Sperre beim Start (Internet frei) ... gelöst", „Listening on
+https://192.168.21.2:443/", kein Watchdog-/Listener-Fehler; Live-Check
+`curl -sk "https://192.168.21.2/ldap?q=mai"` → 200, LDAP-Bind erfolgreich,
+MikroTik-Poll wieder `0 aktive Clients`.
 
 **Das Codebase-Audit ist gefiled (2026-11-01).** Epic **#167** trägt acht
 Sub-Issues, formal verlinkt, Label `ready-for-agent`:
